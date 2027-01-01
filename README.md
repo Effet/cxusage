@@ -40,7 +40,9 @@ The CLI automatically fetches model pricing from the public OpenRouter models AP
 - Fallback: when a model name is missing (`unknown`), cxusage attempts a fallback chain: `openai/gpt-5` → `openai/gpt-4o` → `anthropic/claude-3.5-sonnet`. The first available price is used.
 - Disable fallback with `--no-fallback`. With fallback disabled, unknown models show `$0.00`.
 
-Notes about token counts: cxusage sums numeric fields commonly used for token counts (e.g., `input_tokens`, `output_tokens`, `promptTokenCount`, `completionTokenCount`, etc.). If older logs don’t include any of these fields, tokens will appear as zero even though events are counted. Use `--by model --debug` to inspect which model names are detected in your logs.
+For Codex `token_count` events, cxusage reads cumulative input and output counts in file order. A repeated snapshot adds no tokens. Increases belong to the day of the new snapshot, even across midnight. Each JSONL file starts at zero, and a decrease resets the affected counter. If a total is missing, cxusage uses the corresponding `last_token_usage` value when available. Event counts still include repeated snapshots.
+
+For other records, cxusage sums numeric fields commonly used for token counts (e.g., `input_tokens`, `output_tokens`, `promptTokenCount`, `completionTokenCount`, etc.). If older logs don’t include any of these fields, tokens will appear as zero even though events are counted. Use `--by model --debug` to inspect which model names are detected in your logs.
 
 ## Programmatic invocation
 
