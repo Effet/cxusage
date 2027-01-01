@@ -81,6 +81,35 @@ function getEnvPrice(name, def = '0') {
     const n = Number(v);
     return isFinite(n) ? n : 0;
 }
+function asRecord(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value)
+        ? value : undefined;
+}
+function countTokens(event, previous) {
+    const payload = asRecord(asRecord(event)?.payload);
+    const info = payload?.type === 'token_count' ? asRecord(payload.info) : undefined;
+    if (!info || !('total_token_usage' in info || 'last_token_usage' in info)) {
+        return { input_tokens: (0, utils_1.sumKeys)(event, TOKEN_KEYS_IN), output_tokens: (0, utils_1.sumKeys)(event, TOKEN_KEYS_OUT) };
+    }
+    const totals = asRecord(info.total_token_usage);
+    const last = asRecord(info.last_token_usage);
+    function increment(field) {
+        const total = totals?.[field];
+        if (typeof total === 'number' && Number.isSafeInteger(total) && total >= 0) {
+            const before = previous[field];
+            previous[field] = total;
+            // A lower cumulative counter starts a new run.
+            return total >= before ? total - before : total;
+        }
+        const delta = last?.[field];
+        if (typeof delta !== 'number' || !Number.isSafeInteger(delta) || delta < 0)
+            return 0;
+        // A later snapshot can include this last-only event.
+        previous[field] += delta;
+        return delta;
+    }
+    return { input_tokens: increment('input_tokens'), output_tokens: increment('output_tokens') };
+}
 async function executeDaily(args) {
     const root = args.root || DEFAULT_ROOT;
     const tz = args.tz;
@@ -104,6 +133,7 @@ async function executeDaily(args) {
         }
         catch { }
         const content = await fs_1.promises.readFile(file, 'utf8');
+        const previous = { input_tokens: 0, output_tokens: 0 };
         const lines = content.split(/\r?\n/);
         for (const line of lines) {
             const s = line.trim();
@@ -116,8 +146,7 @@ async function executeDaily(args) {
             catch {
                 continue;
             }
-            const inTok = (0, utils_1.sumKeys)(obj, TOKEN_KEYS_IN);
-            const outTok = (0, utils_1.sumKeys)(obj, TOKEN_KEYS_OUT);
+            const { input_tokens: inTok, output_tokens: outTok } = countTokens(obj, previous);
             const whenRaw = (0, utils_1.findFirst)(obj, TIME_KEYS);
             const when = (0, utils_1.parseWhen)(whenRaw, mtime);
             const day = (0, utils_1.formatDateInTZ)(when, tz);

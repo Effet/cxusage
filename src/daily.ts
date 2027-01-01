@@ -70,6 +70,41 @@ function getEnvPrice(name: string, def = '0'): number {
   return isFinite(n) ? n : 0
 }
 
+type TokenField = 'input_tokens' | 'output_tokens'
+type Counters = Record<TokenField, number>
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : undefined
+}
+
+function countTokens(event: unknown, previous: Counters): Counters {
+  const payload = asRecord(asRecord(event)?.payload)
+  const info = payload?.type === 'token_count' ? asRecord(payload.info) : undefined
+  if (!info || !('total_token_usage' in info || 'last_token_usage' in info)) {
+    return { input_tokens: sumKeys(event, TOKEN_KEYS_IN), output_tokens: sumKeys(event, TOKEN_KEYS_OUT) }
+  }
+
+  const totals = asRecord(info.total_token_usage)
+  const last = asRecord(info.last_token_usage)
+  function increment(field: TokenField): number {
+    const total = totals?.[field]
+    if (typeof total === 'number' && Number.isSafeInteger(total) && total >= 0) {
+      const before = previous[field]
+      previous[field] = total
+      // A lower cumulative counter starts a new run.
+      return total >= before ? total - before : total
+    }
+    const delta = last?.[field]
+    if (typeof delta !== 'number' || !Number.isSafeInteger(delta) || delta < 0) return 0
+    // A later snapshot can include this last-only event.
+    previous[field] += delta
+    return delta
+  }
+
+  return { input_tokens: increment('input_tokens'), output_tokens: increment('output_tokens') }
+}
+
 export async function executeDaily(args: DailyArgs): Promise<number> {
   const root = args.root || DEFAULT_ROOT
   const tz = args.tz
@@ -97,6 +132,7 @@ export async function executeDaily(args: DailyArgs): Promise<number> {
     } catch {}
 
     const content = await fs.readFile(file, 'utf8')
+    const previous = { input_tokens: 0, output_tokens: 0 }
     const lines = content.split(/\r?\n/)
     for (const line of lines) {
       const s = line.trim()
@@ -107,8 +143,7 @@ export async function executeDaily(args: DailyArgs): Promise<number> {
       } catch {
         continue
       }
-      const inTok = sumKeys(obj, TOKEN_KEYS_IN)
-      const outTok = sumKeys(obj, TOKEN_KEYS_OUT)
+      const { input_tokens: inTok, output_tokens: outTok } = countTokens(obj, previous)
       const whenRaw = findFirst(obj, TIME_KEYS)
       const when = parseWhen(whenRaw, mtime)
       const day = formatDateInTZ(when, tz)
